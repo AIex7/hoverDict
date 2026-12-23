@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jitendex Hover Lookup</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header>
+        <h1>Jitendex Lookup</h1>
+        <p class="subtitle">Offline · No server required</p>
+      </header>
+
+      <label class="toggle-row">
+        <input type="checkbox" id="enabledCheckbox" />
+        <span>Enable lookup (hover on Mac, tap on iOS)</span>
+      </label>
+
+      <label class="toggle-row">
+        <input type="checkbox" id="liquidGlassCheckbox" />
+        <span>Liquid Glass popups (off = Frosted)</span>
+      </label>
+
+      <div class="field">
+        <label>Accent Color</label>
+        <div id="swatches" class="swatches"></div>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="furiganaOffsetY">Furigana Y (px)</label>
+          <input id="furiganaOffsetY" type="number" min="-100" max="100" step="1" />
+        </div>
+        <div class="field">
+          <label for="definitionOffsetY">Definition Y (px)</label>
+          <input id="definitionOffsetY" type="number" min="-100" max="100" step="1" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="furiganaFontSize">Furigana Size (px)</label>
+          <input id="furiganaFontSize" type="number" min="8" max="28" step="0.5" />
+        </div>
+        <div class="field">
+          <label for="definitionFontSize">Definition Size (px)</label>
+          <input id="definitionFontSize" type="number" min="8" max="28" step="0.5" />
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
