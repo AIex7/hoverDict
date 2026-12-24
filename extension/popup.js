@@ -1,4 +1,4 @@
-import { api, ACCENT_SWATCHES, getSettings, saveSettings } from "./defaults.js";
+import { ACCENT_SWATCHES, getSettings, saveSettings } from "./defaults.js";
 
 const enabledCheckbox = document.getElementById("enabledCheckbox");
 const liquidGlassCheckbox = document.getElementById("liquidGlassCheckbox");
@@ -7,7 +7,6 @@ const furiganaOffsetY = document.getElementById("furiganaOffsetY");
 const definitionOffsetY = document.getElementById("definitionOffsetY");
 const furiganaFontSize = document.getElementById("furiganaFontSize");
 const definitionFontSize = document.getElementById("definitionFontSize");
-const addDropletBtn = document.getElementById("addDropletBtn");
 
 function markActiveSwatch(hex) {
   const target = String(hex || "#166534").toLowerCase();
@@ -68,19 +67,6 @@ furiganaFontSize.addEventListener("change", () => {
 definitionFontSize.addEventListener("change", () => {
   const val = Number.isFinite(Number(definitionFontSize.value)) ? Number(definitionFontSize.value) : 14;
   saveSettings({ definitionFontSize: Math.max(8, Math.min(28, val)) });
-});
-
-addDropletBtn.addEventListener("click", async () => {
-  try {
-    const tabs = await api.tabs.query({ active: true, currentWindow: true });
-    const tab = tabs && tabs[0];
-    if (tab && tab.id != null) {
-      await api.tabs.sendMessage(tab.id, { type: "START_DROPLET_PLACEMENT" });
-      window.close();
-    }
-  } catch {
-    addDropletBtn.textContent = "Reload tab and try again";
-  }
 });
 
 init();

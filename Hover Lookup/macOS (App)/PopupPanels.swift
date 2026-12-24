@@ -12,7 +12,7 @@ final class FloatingCardPanel: NSPanel {
             defer: false
         )
         isFloatingPanel = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        level = .floating
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
@@ -65,7 +65,7 @@ final class HighlightPanel: NSPanel {
             defer: false
         )
         isFloatingPanel = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        level = .floating
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false

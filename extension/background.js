@@ -43,19 +43,5 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "CAPTION_START" || message.type === "CAPTION_GET" || message.type === "CAPTION_STOP") {
-    const endpoint =
-      message.type === "CAPTION_START"
-        ? "start"
-        : message.type === "CAPTION_STOP"
-        ? "stop"
-        : "caption";
-    fetch(`http://127.0.0.1:8767/${endpoint}`)
-      .then((res) => res.json())
-      .then((data) => sendResponse(data))
-      .catch(() => sendResponse({ ok: false, status: "Open Jitendex Hover Lookup app" }));
-    return true;
-  }
-
   return false;
 });

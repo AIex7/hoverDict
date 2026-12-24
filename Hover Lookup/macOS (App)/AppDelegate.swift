@@ -33,8 +33,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let popup = PopupController()
     private lazy var monitor = ScreenOcrHoverMonitor(popup: popup)
-    private let audioCaptions = AudioCaptionMonitor()
-    private let captionServer = CaptionHTTPServer(port: 8767)
 
     private var enabledItem: NSMenuItem!
     private var pauseInSafariItem: NSMenuItem!
@@ -44,14 +42,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var permStatusItem: NSMenuItem!
     private var colorItems: [NSMenuItem] = []
     private var hotKeyRef: EventHotKeyRef?
-    private var appSwitchCaptionObserver: NSObjectProtocol?
-
-    private func isSafariFrontmost() -> Bool {
-        guard let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
-            return false
-        }
-        return bundleID == "com.apple.Safari" || bundleID == "com.apple.SafariTechnologyPreview"
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         hotKeyDelegateRef = self
@@ -65,34 +55,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             requestScreenRecordingPermission()
         }
         monitor.start()
-
-        // Start local caption HTTP server for the Safari extension droplet (audio capture starts on demand).
-        captionServer.isAllowedToCapture = { [weak self] in
-            self?.isSafariFrontmost() ?? false
-        }
-        captionServer.onStartRequested = { [weak self] in
-            guard let self = self, self.isSafariFrontmost() else { return }
-            self.audioCaptions.start()
-        }
-        captionServer.onStopRequested = { [weak self] in
-            self?.audioCaptions.stop()
-        }
-        captionServer.stateProvider = { [weak self] in
-            guard let self = self else { return ("", "Unavailable", false) }
-            return (self.audioCaptions.lastTranscript, self.audioCaptions.statusText, self.audioCaptions.isActive)
-        }
-        captionServer.start()
-
-        appSwitchCaptionObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self = self else { return }
-            if !self.isSafariFrontmost() && self.audioCaptions.isActive {
-                self.audioCaptions.stop()
-            }
-        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -103,13 +65,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let ref = hotKeyRef {
             UnregisterEventHotKey(ref)
         }
-        if let obs = appSwitchCaptionObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-            appSwitchCaptionObserver = nil
-        }
-        captionServer.stop()
         monitor.stop()
-        audioCaptions.stop()
     }
 
     private func registerToggleHotKey() {
