@@ -315,80 +315,44 @@ final class ScreenOcrHoverMonitor {
                 guard JapaneseText.containsJapanese(text) else { continue }
 
                 let lineRect = visionRectToScreen(line.boundingBox.cgRect)
+                var charRects: [NSRect] = []
+                charRects.reserveCapacity(text.count)
+
                 let isVertical: Bool
                 if let direction = line.textDirection {
                     isVertical = (direction == .topToBottom)
                 } else {
                     isVertical = lineRect.height > lineRect.width * 1.5
                 }
-
-                var rawRects: [NSRect?] = []
-                rawRects.reserveCapacity(text.count)
                 var idx = text.startIndex
                 while idx < text.endIndex {
                     let nextIdx = text.index(after: idx)
                     let charRange = idx..<nextIdx
                     if let box = candidate.boundingBox(for: charRange) {
-                        let r = visionRectToScreen(box.boundingBox.cgRect)
-                        rawRects.append((r.width > 0 && r.height > 0) ? r : nil)
+                        charRects.append(visionRectToScreen(box.boundingBox.cgRect))
                     } else {
-                        rawRects.append(nil)
+                        let pos = text.distance(from: text.startIndex, to: idx)
+                        let count = max(1, CGFloat(text.count))
+                        if isVertical {
+                            let ch = lineRect.height / count
+                            charRects.append(NSRect(
+                                x: lineRect.minX,
+                                y: lineRect.maxY - ch * CGFloat(pos + 1),
+                                width: lineRect.width,
+                                height: ch
+                            ))
+                        } else {
+                            let cw = lineRect.width / count
+                            charRects.append(NSRect(
+                                x: lineRect.minX + cw * CGFloat(pos),
+                                y: lineRect.minY,
+                                width: cw,
+                                height: lineRect.height
+                            ))
+                        }
                     }
                     idx = nextIdx
                 }
-
-                // Fill any missing char rects by interpolating between the nearest valid neighbors
-                // (prevents drifting right around punctuation like 、 or 。).
-                let count = rawRects.count
-                var i = 0
-                while i < count {
-                    if rawRects[i] != nil {
-                        i += 1
-                        continue
-                    }
-                    let runStart = i
-                    while i < count && rawRects[i] == nil {
-                        i += 1
-                    }
-                    let runEnd = i // exclusive
-                    let runLen = CGFloat(runEnd - runStart)
-                    let prevRect = runStart > 0 ? rawRects[runStart - 1] : nil
-                    let nextRect = runEnd < count ? rawRects[runEnd] : nil
-
-                    if isVertical {
-                        let gapTop = prevRect?.minY ?? lineRect.maxY
-                        let gapBot = nextRect?.maxY ?? lineRect.minY
-                        let span = max(1, gapTop - gapBot)
-                        let step = span / runLen
-                        let x = prevRect?.minX ?? nextRect?.minX ?? lineRect.minX
-                        let w = prevRect?.width ?? nextRect?.width ?? lineRect.width
-                        for k in 0..<(runEnd - runStart) {
-                            rawRects[runStart + k] = NSRect(
-                                x: x,
-                                y: gapTop - step * CGFloat(k + 1),
-                                width: w,
-                                height: step
-                            )
-                        }
-                    } else {
-                        let gapLeft = prevRect?.maxX ?? lineRect.minX
-                        let gapRight = nextRect?.minX ?? lineRect.maxX
-                        let span = max(1, gapRight - gapLeft)
-                        let step = span / runLen
-                        let y = prevRect?.minY ?? nextRect?.minY ?? lineRect.minY
-                        let h = prevRect?.height ?? nextRect?.height ?? lineRect.height
-                        for k in 0..<(runEnd - runStart) {
-                            rawRects[runStart + k] = NSRect(
-                                x: gapLeft + step * CGFloat(k),
-                                y: y,
-                                width: step,
-                                height: h
-                            )
-                        }
-                    }
-                }
-
-                let charRects = rawRects.compactMap { $0 }
 
                 if charRects.count == text.count && !text.isEmpty {
                     lines.append(OcrLine(text: text, lineRect: lineRect, charRects: charRects, isVertical: isVertical))
