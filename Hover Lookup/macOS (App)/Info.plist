@@ -8,5 +8,7 @@
 	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Jitendex Hover Lookup captures the active window locally to run offline Apple Vision OCR for Japanese word lookups.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Jitendex Hover Lookup uses on-device Speech Recognition to transcribe the last 10 seconds of system audio into Japanese captions.</string>
 </dict>
 </plist>

@@ -17,6 +17,111 @@ private func hotKeyHandler(
     return noErr
 }
 
+final class CaptionHoverView: NSView {
+    private let textView = NSTextView()
+    private let padX: CGFloat = 14
+    private let padY: CGFloat = 8
+    private let menuWidth: CGFloat = 420
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: menuWidth, height: 32))
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.textContainerInset = .zero
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        addSubview(textView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func segmentWords(in text: String) -> [LookupMatch] {
+        let chars = Array(text)
+        var results: [LookupMatch] = []
+        var seen = Set<String>()
+        var i = 0
+        while i < chars.count {
+            let ch = String(chars[i])
+            if !JapaneseText.containsJapanese(ch) {
+                i += 1
+                continue
+            }
+            if let match = JitendexStore.shared.lookupLongestMatch(in: text, cursor: i) {
+                let end = max(i + 1, match.startOffset + match.matchLength)
+                let key = "\(match.expression)|\(match.reading)"
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    results.append(match)
+                }
+                i = end
+            } else {
+                i += 1
+            }
+        }
+        return results
+    }
+
+    func update(text: String, accentColor: NSColor) {
+        let attr = NSMutableAttributedString()
+        let wordFont = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let readingFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        let defFont = NSFont.systemFont(ofSize: 12.5, weight: .regular)
+
+        let words = segmentWords(in: text)
+        if !words.isEmpty {
+            let rowPara = NSMutableParagraphStyle()
+            rowPara.lineSpacing = 2
+            rowPara.lineBreakMode = .byTruncatingTail
+
+            for (idx, match) in words.enumerated() {
+                if idx > 0 {
+                    attr.append(NSAttributedString(string: "\n", attributes: [.font: defFont]))
+                }
+                let displayWord = match.surface
+                attr.append(NSAttributedString(string: displayWord, attributes: [
+                    .font: wordFont,
+                    .foregroundColor: NSColor.labelColor,
+                    .paragraphStyle: rowPara
+                ]))
+                if !match.reading.isEmpty && match.reading != displayWord {
+                    attr.append(NSAttributedString(string: "  \(match.reading)", attributes: [
+                        .font: readingFont,
+                        .foregroundColor: accentColor,
+                        .paragraphStyle: rowPara
+                    ]))
+                }
+                if let firstSense = match.senses.first {
+                    let defText = firstSense.prefix(2).joined(separator: "; ")
+                    if !defText.isEmpty {
+                        attr.append(NSAttributedString(string: " — \(defText)", attributes: [
+                            .font: defFont,
+                            .foregroundColor: NSColor.secondaryLabelColor,
+                            .paragraphStyle: rowPara
+                        ]))
+                    }
+                }
+            }
+        }
+
+        textView.textStorage?.setAttributedString(attr)
+        let innerWidth = menuWidth - padX * 2
+        textView.frame = NSRect(x: padX, y: padY, width: innerWidth, height: 1200)
+        if let container = textView.textContainer, let layout = textView.layoutManager {
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container)
+            let h = ceil(max(24, used.height))
+            textView.frame = NSRect(x: padX, y: padY, width: innerWidth, height: h)
+            setFrameSize(NSSize(width: menuWidth, height: h + padY * 2))
+        }
+    }
+}
+
 @main
 class AppDelegate: NSObject, NSApplicationDelegate {
     private static var sharedDelegate: AppDelegate?
@@ -33,8 +138,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let popup = PopupController()
     private lazy var monitor = ScreenOcrHoverMonitor(popup: popup)
+    private let audioCaptions = AudioCaptionMonitor()
 
     private var enabledItem: NSMenuItem!
+    private var audioCaptionsItem: NSMenuItem!
+    private var captionTextItem: NSMenuItem!
+    private var captionHoverSeparator: NSMenuItem!
+    private var captionHoverItem: NSMenuItem!
+    private lazy var captionHoverView = CaptionHoverView()
     private var pauseInSafariItem: NSMenuItem!
     private var langCorrectionItem: NSMenuItem!
     private var liquidGlassItem: NSMenuItem!
@@ -51,10 +162,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.onStatusChange = { [weak self] text in
             self?.ocrStatusItem.title = text
         }
+        audioCaptions.onTranscriptUpdate = { [weak self] text in
+            self?.captionTextItem.title = text
+        }
+        audioCaptions.onLiveCaption = { [weak self] text in
+            guard let self = self, let button = self.statusItem?.button else { return }
+            if text.isEmpty {
+                button.title = ""
+                self.updateStatusIconColor()
+                self.captionHoverSeparator.isHidden = true
+                self.captionHoverItem.isHidden = true
+            } else {
+                button.title = String(text.suffix(20))
+                button.image = nil
+                self.captionHoverView.update(text: text, accentColor: AppTheme.color(for: self.popup.accentHex))
+                self.captionHoverSeparator.isHidden = false
+                self.captionHoverItem.isHidden = false
+            }
+        }
         if !CGPreflightScreenCaptureAccess() {
             requestScreenRecordingPermission()
         }
         monitor.start()
+        audioCaptions.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -66,6 +196,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             UnregisterEventHotKey(ref)
         }
         monitor.stop()
+        audioCaptions.stop()
     }
 
     private func registerToggleHotKey() {
@@ -89,6 +220,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusIconColor() {
         guard let button = statusItem?.button else { return }
+        if !button.title.isEmpty {
+            button.image = nil
+            button.contentTintColor = nil
+            return
+        }
         if let baseImg = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Jitendex Hover Lookup") {
             if monitor.isEnabled {
                 let config = NSImage.SymbolConfiguration(paletteColors: [AppTheme.color(for: popup.accentHex)])
@@ -115,8 +251,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupStatusBar() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
+            button.imagePosition = .imageLeft
+            button.title = ""
             if let img = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Jitendex Hover Lookup") {
                 img.isTemplate = true
                 button.image = img
@@ -166,11 +304,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ocrStatusItem.isEnabled = false
         menu.addItem(ocrStatusItem)
 
+        menu.addItem(.separator())
+
+        audioCaptionsItem = NSMenuItem(title: "Capture Last 10s Audio", action: #selector(toggleAudioCaptions), keyEquivalent: "")
+        audioCaptionsItem.state = audioCaptions.isEnabled ? .on : .off
+        menu.addItem(audioCaptionsItem)
+
+        captionTextItem = NSMenuItem(title: "Captions: Buffering last 10s…", action: #selector(copyLastCaption), keyEquivalent: "")
+        menu.addItem(captionTextItem)
+
         permStatusItem = NSMenuItem(title: "Screen Recording: Checking…", action: #selector(openScreenRecordingSettings), keyEquivalent: "")
         menu.addItem(permStatusItem)
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Jitendex Hover Lookup", action: #selector(quitApp), keyEquivalent: "q"))
+
+        captionHoverSeparator = .separator()
+        captionHoverSeparator.isHidden = true
+        menu.addItem(captionHoverSeparator)
+
+        captionHoverItem = NSMenuItem()
+        captionHoverItem.view = captionHoverView
+        captionHoverItem.isHidden = true
+        menu.addItem(captionHoverItem)
 
         statusItem.menu = menu
         updateStatusIconColor()
@@ -208,6 +364,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             item.state = (item.representedObject as? String) == hex ? .on : .off
         }
         updateStatusIconColor()
+    }
+
+    @objc private func toggleAudioCaptions() {
+        audioCaptions.isEnabled.toggle()
+        audioCaptionsItem.state = audioCaptions.isEnabled ? .on : .off
+    }
+
+    @objc private func copyLastCaption() {
+        let text = audioCaptions.lastTranscript
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @objc private func openSafariExtensionSettings() {
@@ -249,5 +417,21 @@ extension AppDelegate: NSMenuDelegate {
         permStatusItem.title = granted
             ? "Screen Recording: Granted ✓"
             : "Screen Recording: Required (Click to Open)"
+        if audioCaptions.isEnabled {
+            audioCaptions.transcribeLast15Seconds()
+        }
+        let current = audioCaptions.lastTranscript
+        if current.isEmpty {
+            captionHoverSeparator.isHidden = true
+            captionHoverItem.isHidden = true
+        } else {
+            captionHoverView.update(text: current, accentColor: AppTheme.color(for: popup.accentHex))
+            captionHoverSeparator.isHidden = false
+            captionHoverItem.isHidden = false
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        popup.hide()
     }
 }
