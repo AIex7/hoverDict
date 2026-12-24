@@ -426,7 +426,15 @@
       if (SKIP_TAGS.has(curr.tagName) || RUBY_SKIP_TAGS.has(curr.tagName) || curr.isContentEditable) {
         return true;
       }
-      if (curr.id === FURIGANA_TIP_ID || curr.id === ALT_FURIGANA_TIP_ID || curr.id === DEF_TIP_ID) return true;
+      if (
+        curr.id === FURIGANA_TIP_ID ||
+        curr.id === ALT_FURIGANA_TIP_ID ||
+        curr.id === DEF_TIP_ID ||
+        curr.id === "jdx-caption-hint" ||
+        curr.classList?.contains("jdx-caption-controls")
+      ) {
+        return true;
+      }
       curr = curr.parentElement;
     }
     return false;
@@ -761,4 +769,232 @@
 
   window.addEventListener("scroll", hidePopups, { passive: true });
   loadSettings();
+
+  // Live Caption Droplet (top frame, desktop/macOS)
+  if (!isTouchDevice && window.top === window) {
+    const DROPLET_ID = "jdx-caption-droplet";
+    const DROPLET_STYLE_ID = "jdx-caption-droplet-style";
+    const HINT_ID = "jdx-caption-hint";
+    let pollTimer = null;
+    let placementActive = false;
+
+    function ensureDropletStyles() {
+      if (document.getElementById(DROPLET_STYLE_ID)) return;
+      const style = document.createElement("style");
+      style.id = DROPLET_STYLE_ID;
+      style.textContent = `
+        #${HINT_ID} {
+          position: fixed;
+          top: 16px;
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 2147483647;
+          padding: 7px 14px;
+          border-radius: 999px;
+          background: rgba(255, 255, 255, 0.96);
+          color: #1d1d1f;
+          border: 1px solid rgba(0, 0, 0, 0.14);
+          box-shadow: 0 6px 22px rgba(0, 0, 0, 0.18);
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+          font-size: 13px;
+          font-weight: 600;
+          pointer-events: none;
+        }
+        #${DROPLET_ID} {
+          position: absolute !important;
+          z-index: 2147483646 !important;
+          min-width: 220px;
+          max-width: min(88vw, 760px);
+          padding: 10px 16px;
+          border-radius: 12px;
+          background: rgba(255, 255, 255, 0.96);
+          color: #1d1d1f;
+          border: 1px solid rgba(0, 0, 0, 0.12);
+          box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+          backdrop-filter: blur(18px) saturate(160%);
+          -webkit-backdrop-filter: blur(18px) saturate(160%);
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+          font-size: 22px;
+          font-weight: 500;
+          line-height: 1.4;
+          color-scheme: light;
+          transform: none !important;
+        }
+        #${DROPLET_ID} .jdx-caption-text {
+          color: #1d1d1f;
+          user-select: text;
+          -webkit-user-select: text;
+          white-space: pre-wrap;
+          word-break: break-word;
+          min-height: 1.3em;
+          margin: 0;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    function stopDropletPolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      api.runtime.sendMessage({ type: "CAPTION_STOP" }).catch(() => {});
+    }
+
+    function removeDroplet() {
+      stopDropletPolling();
+      const existing = document.getElementById(DROPLET_ID);
+      if (existing) existing.remove();
+    }
+
+    function placeDropletAt(x, y) {
+      ensureDropletStyles();
+      removeDroplet();
+
+      const box = document.createElement("div");
+      box.id = DROPLET_ID;
+      box.title = "Hold Option (⌥) and drag to move";
+
+      const textEl = document.createElement("div");
+      textEl.className = "jdx-caption-text";
+      textEl.textContent = "Listening…";
+
+      box.appendChild(textEl);
+      document.documentElement.appendChild(box);
+
+      const vw = window.innerWidth || document.documentElement.clientWidth;
+      const r = box.getBoundingClientRect();
+      const pageX = x + window.scrollX;
+      const pageY = y + window.scrollY;
+      const maxLeft = window.scrollX + vw - r.width - 10;
+      box.style.left = `${Math.max(10, Math.min(maxLeft, pageX - r.width / 2))}px`;
+      box.style.top = `${Math.max(10, pageY - r.height / 2)}px`;
+
+      // Hold Option (⌥) and drag anywhere on the droplet to reposition without breaking text selection.
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origLeft = 0;
+      let origTop = 0;
+      box.addEventListener("pointerdown", (e) => {
+        if (!e.altKey) return;
+        dragging = true;
+        startX = e.pageX;
+        startY = e.pageY;
+        origLeft = parseFloat(box.style.left) || 0;
+        origTop = parseFloat(box.style.top) || 0;
+        box.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+      box.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        box.style.left = `${Math.max(6, origLeft + (e.pageX - startX))}px`;
+        box.style.top = `${Math.max(6, origTop + (e.pageY - startY))}px`;
+      });
+      box.addEventListener("pointerup", (e) => {
+        dragging = false;
+        if (box.hasPointerCapture(e.pointerId)) box.releasePointerCapture(e.pointerId);
+      });
+
+      const isTabActive = () => !document.hidden && document.hasFocus();
+
+      const poll = async () => {
+        if (!box.isConnected) {
+          stopDropletPolling();
+          return;
+        }
+        if (!isTabActive()) {
+          api.runtime.sendMessage({ type: "CAPTION_STOP" }).catch(() => {});
+          return;
+        }
+        try {
+          const res = await api.runtime.sendMessage({ type: "CAPTION_GET" });
+          if (res && res.ok) {
+            const txt = String(res.text || "").trim();
+            if (txt) {
+              if (textEl.textContent !== txt) textEl.textContent = txt;
+            } else if (res.status) {
+              textEl.textContent = String(res.status);
+            }
+          } else {
+            textEl.textContent = (res && res.status) || "Open Jitendex Hover Lookup app";
+          }
+        } catch {
+          textEl.textContent = "Open Jitendex Hover Lookup app";
+        }
+      };
+
+      const onFocusOrVisibility = () => {
+        if (!box.isConnected) return;
+        if (isTabActive()) {
+          poll();
+        } else {
+          api.runtime.sendMessage({ type: "CAPTION_STOP" }).catch(() => {});
+        }
+      };
+      document.addEventListener("visibilitychange", onFocusOrVisibility);
+      window.addEventListener("blur", onFocusOrVisibility);
+      window.addEventListener("focus", onFocusOrVisibility);
+
+      if (isTabActive()) {
+        api.runtime.sendMessage({ type: "CAPTION_START" }).catch(() => {});
+        poll();
+      }
+      pollTimer = setInterval(poll, 1500);
+    }
+
+    function cancelPlacement() {
+      placementActive = false;
+      document.documentElement.style.cursor = "";
+      const hint = document.getElementById(HINT_ID);
+      if (hint) hint.remove();
+      document.removeEventListener("click", onPlacementClick, true);
+      document.removeEventListener("keydown", onPlacementKey, true);
+    }
+
+    function onPlacementClick(e) {
+      if (!placementActive) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { clientX, clientY } = e;
+      cancelPlacement();
+      placeDropletAt(clientX, clientY);
+    }
+
+    function onPlacementKey(e) {
+      if (e.key === "Escape") cancelPlacement();
+    }
+
+    function startPlacement() {
+      if (placementActive) return;
+      ensureDropletStyles();
+      placementActive = true;
+      document.documentElement.style.cursor = "crosshair";
+      const hint = document.createElement("div");
+      hint.id = HINT_ID;
+      hint.textContent = "Click anywhere to place Live Captions (Esc to cancel)";
+      document.documentElement.appendChild(hint);
+      document.addEventListener("click", onPlacementClick, true);
+      document.addEventListener("keydown", onPlacementKey, true);
+    }
+
+    api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (message && message.type === "START_DROPLET_PLACEMENT") {
+        if (document.getElementById(DROPLET_ID)) {
+          removeDroplet();
+        } else {
+          startPlacement();
+        }
+        sendResponse({ ok: true });
+        return false;
+      }
+      return false;
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if (document.getElementById(DROPLET_ID)) {
+        stopDropletPolling();
+      }
+    });
+  }
 })();

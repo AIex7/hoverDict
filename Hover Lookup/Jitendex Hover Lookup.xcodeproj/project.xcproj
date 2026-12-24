@@ -187,6 +187,7 @@
       "children": [
         { "path": "AppDelegate.swift", "target-membership": [ "Jitendex Hover Lookup (macOS)/compile-sources" ] },
         { "path": "AudioCaptionMonitor.swift", "target-membership": [ "Jitendex Hover Lookup (macOS)/compile-sources" ] },
+        { "path": "CaptionHTTPServer.swift", "target-membership": [ "Jitendex Hover Lookup (macOS)/compile-sources" ] },
         { "path": "JitendexCore.swift", "target-membership": [ "Jitendex Hover Lookup (macOS)/compile-sources" ] },
         { "path": "PopupPanels.swift", "target-membership": [ "Jitendex Hover Lookup (macOS)/compile-sources" ] },
         { "path": "ScreenOcrHoverMonitor.swift", "target-membership": [ "Jitendex Hover Lookup (macOS)/compile-sources" ] },

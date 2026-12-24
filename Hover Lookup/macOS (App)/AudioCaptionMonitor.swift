@@ -104,7 +104,7 @@ private final class AudioStreamOutput: NSObject, SCStreamOutput, @unchecked Send
 
 final class AudioCaptionMonitor: NSObject {
     private let sampleRate: Double = 16_000
-    private let bufferDurationSeconds = 10
+    private let bufferDurationSeconds = 15
     private lazy var ringBuffer = AudioRingBuffer(capacity: Int(sampleRate) * bufferDurationSeconds)
     private lazy var streamOutput = AudioStreamOutput(buffer: ringBuffer)
     private let audioQueue = DispatchQueue(label: "com.local.JitendexHoverLookup.audio", qos: .utility)
@@ -115,32 +115,22 @@ final class AudioCaptionMonitor: NSObject {
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ja-JP"))
     private var isTranscribing = false
     private(set) var lastTranscript: String = ""
-
-    var isEnabled: Bool = true {
-        didSet {
-            if isEnabled {
-                start()
-            } else {
-                stop()
-            }
-        }
-    }
-
-    var onTranscriptUpdate: ((String) -> Void)?
-    var onLiveCaption: ((String) -> Void)?
+    private(set) var statusText: String = "Off"
+    var isActive: Bool { stream != nil }
 
     func start() {
-        guard isEnabled, stream == nil else { return }
+        guard stream == nil else { return }
         guard CGPreflightScreenCaptureAccess() else {
-            onTranscriptUpdate?("Captions: Needs Screen Recording")
+            statusText = "Needs Screen Recording permission"
             return
         }
 
+        statusText = "Starting audio capture…"
         Task {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 guard let display = content.displays.first else {
-                    self.onTranscriptUpdate?("Captions: No display found")
+                    self.statusText = "No display found"
                     return
                 }
                 let filter = SCContentFilter(display: display, excludingWindows: [])
@@ -158,21 +148,21 @@ final class AudioCaptionMonitor: NSObject {
                 try newStream.addStreamOutput(self.streamOutput, type: .audio, sampleHandlerQueue: self.audioQueue)
                 try await newStream.startCapture()
                 self.stream = newStream
+                self.statusText = "Listening…"
                 self.startLiveTimer()
-                self.onTranscriptUpdate?("Captions: Buffering last 10s…")
             } catch {
-                self.onTranscriptUpdate?("Captions: Audio capture failed")
+                self.statusText = "Audio capture failed"
             }
         }
     }
 
     private func startLiveTimer() {
         liveTimer?.invalidate()
-        liveTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            guard let self = self, self.isEnabled else { return }
-            self.transcribeLast15Seconds(silent: true)
+        liveTimer = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: true) { [weak self] _ in
+            guard let self = self, self.stream != nil else { return }
+            self.transcribeLastWindow()
         }
-        liveTimer?.tolerance = 0.2
+        liveTimer?.tolerance = 0.25
     }
 
     func stop() {
@@ -182,6 +172,7 @@ final class AudioCaptionMonitor: NSObject {
         recognitionTask = nil
         isTranscribing = false
         lastTranscript = ""
+        statusText = "Off"
         let currentStream = stream
         stream = nil
         ringBuffer.clear()
@@ -190,44 +181,38 @@ final class AudioCaptionMonitor: NSObject {
                 try? await s.stopCapture()
             }
         }
-        onTranscriptUpdate?("Captions: Off")
-        onLiveCaption?("")
     }
 
-    func transcribeLast15Seconds(silent: Bool = false) {
-        guard isEnabled else {
-            if !silent { onTranscriptUpdate?("Captions: Off") }
-            return
-        }
-        guard !isTranscribing else { return }
+    func transcribeLastWindow() {
+        guard stream != nil, !isTranscribing else { return }
 
         let authStatus = SFSpeechRecognizer.authorizationStatus()
         if authStatus == .notDetermined {
-            if silent { return }
-            onTranscriptUpdate?("Captions: Requesting Speech access…")
+            statusText = "Requesting Speech permission…"
             SFSpeechRecognizer.requestAuthorization { [weak self] status in
                 DispatchQueue.main.async {
                     if status == .authorized {
-                        self?.transcribeLast15Seconds(silent: false)
+                        self?.statusText = "Listening…"
+                        self?.transcribeLastWindow()
                     } else {
-                        self?.onTranscriptUpdate?("Captions: Speech permission denied")
+                        self?.statusText = "Speech permission denied"
                     }
                 }
             }
             return
         }
         guard authStatus == .authorized else {
-            if !silent { onTranscriptUpdate?("Captions: Speech permission required") }
+            statusText = "Speech permission required"
             return
         }
         guard let recognizer = recognizer, recognizer.isAvailable else {
-            if !silent { onTranscriptUpdate?("Captions: Speech recognizer unavailable") }
+            statusText = "Speech recognizer unavailable"
             return
         }
 
         let samples = ringBuffer.snapshot()
-        guard samples.count >= Int(sampleRate * 0.3) else {
-            if !silent { onTranscriptUpdate?("Captions: No audio buffered yet") }
+        guard samples.count >= Int(sampleRate * 0.5) else {
+            statusText = "Listening…"
             return
         }
 
@@ -239,7 +224,7 @@ final class AudioCaptionMonitor: NSObject {
         ),
         let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
         let channelData = pcmBuffer.floatChannelData?[0] else {
-            onTranscriptUpdate?("Captions: Buffer error")
+            statusText = "Audio buffer error"
             return
         }
 
@@ -252,12 +237,11 @@ final class AudioCaptionMonitor: NSObject {
 
         isTranscribing = true
         recognitionTask?.cancel()
-        if !silent {
-            onTranscriptUpdate?("Captions: Transcribing last 10s…")
-        }
 
+        // Prioritize accuracy over instant partial updates.
         let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
+        request.shouldReportPartialResults = false
+        request.addsPunctuation = true
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }
@@ -271,17 +255,13 @@ final class AudioCaptionMonitor: NSObject {
                     let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty {
                         self.lastTranscript = text
-                        self.onTranscriptUpdate?("Captions: \(text)")
-                        self.onLiveCaption?(text)
+                        self.statusText = "Live"
                     }
                     if result.isFinal {
                         self.isTranscribing = false
                     }
                 } else if error != nil {
                     self.isTranscribing = false
-                    if self.lastTranscript.isEmpty {
-                        self.onTranscriptUpdate?("Captions: No speech detected")
-                    }
                 }
             }
         }
