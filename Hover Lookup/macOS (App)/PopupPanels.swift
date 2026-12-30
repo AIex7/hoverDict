@@ -111,6 +111,7 @@ final class PopupController {
         altFuriganaPanel.applyGlassStyle(liquidGlass: liquidGlass)
         definitionPanel.applyGlassStyle(liquidGlass: liquidGlass)
 
+        var rightAvoidX = wordScreenRect.maxX
         // 1. Furigana pill (above kanji for horizontal; vertically on right for vertical text)
         let furiText = JapaneseText.stripOkuriganaReading(expression: match.expression, reading: match.reading)
         let furiToShow = furiText.isEmpty ? "" : furiText
@@ -167,6 +168,9 @@ final class PopupController {
             let primaryFrame = NSRect(x: round(x), y: round(y), width: w, height: h)
             furiganaPanel.setFrame(primaryFrame, display: true)
             furiganaPanel.orderFrontRegardless()
+            if isVertical {
+                rightAvoidX = max(rightAvoidX, primaryFrame.maxX)
+            }
 
             // Optional separate pill for the second most common reading.
             if !altToShow.isEmpty {
@@ -195,8 +199,12 @@ final class PopupController {
                     }
                     ay = primaryFrame.minY
                 }
-                altFuriganaPanel.setFrame(NSRect(x: round(ax), y: round(ay), width: aw, height: ah), display: true)
+                let altFrame = NSRect(x: round(ax), y: round(ay), width: aw, height: ah)
+                altFuriganaPanel.setFrame(altFrame, display: true)
                 altFuriganaPanel.orderFrontRegardless()
+                if isVertical {
+                    rightAvoidX = max(rightAvoidX, altFrame.maxX)
+                }
             } else {
                 altFuriganaPanel.orderOut(nil)
             }
@@ -251,7 +259,7 @@ final class PopupController {
             if isVertical {
                 x = wordScreenRect.minX - w - 8
                 if x < vf.minX + 6 {
-                    x = min(vf.maxX - w - 6, wordScreenRect.maxX + 8)
+                    x = min(vf.maxX - w - 6, rightAvoidX + 8)
                 }
                 y = wordScreenRect.midY - h / 2
                 y = max(vf.minY + 6, min(vf.maxY - h - 6, y))

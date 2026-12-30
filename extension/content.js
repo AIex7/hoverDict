@@ -326,7 +326,7 @@
     return wm.startsWith("vertical-") || wm.startsWith("sideways-");
   }
 
-  function positionDef(tip, rect, vertical = false) {
+  function positionDef(tip, rect, vertical = false, rightAvoid = rect.right) {
     const margin = 6;
     const gap = vertical ? 8 : 4;
     const offsetY = Number(settings.definitionOffsetY) || 0;
@@ -341,7 +341,7 @@
     if (vertical) {
       left = rect.left - tipRect.width - gap;
       if (left < margin) {
-        left = Math.min(vw - tipRect.width - margin, rect.right + gap);
+        left = Math.min(vw - tipRect.width - margin, rightAvoid + gap);
       }
       top = rect.top + rect.height / 2 - tipRect.height / 2 + offsetY;
       top = Math.max(margin, Math.min(vh - tipRect.height - margin, top));
@@ -695,7 +695,16 @@
     if (Array.isArray(match.senses) && match.senses.length > 0) {
       renderDef(defTip, match);
       defTip.hidden = false;
-      positionDef(defTip, rect, vertical);
+      let rightAvoid = rect.right;
+      if (vertical) {
+        if (!furiTip.hidden) {
+          rightAvoid = Math.max(rightAvoid, furiTip.getBoundingClientRect().right);
+        }
+        if (!altFuriTip.hidden) {
+          rightAvoid = Math.max(rightAvoid, altFuriTip.getBoundingClientRect().right);
+        }
+      }
+      positionDef(defTip, rect, vertical, rightAvoid);
     } else {
       defTip.hidden = true;
     }
